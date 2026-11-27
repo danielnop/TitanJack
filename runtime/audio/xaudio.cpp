@@ -18,6 +18,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include <SDL3/SDL.h>
+#include <deque>
 #endif
 
 #include <xbox.h>
@@ -99,12 +102,16 @@ std::atomic<bool> g_debugAudioPaused{false};
 std::mutex g_debugAudioPauseMutex;
 std::condition_variable g_debugAudioPauseCv;
 
-#ifdef _WIN32
 struct HostAudioFrame
 {
+#ifdef _WIN32
     WAVEHDR header{};
+#endif
     std::array<int16_t, kOutputFrameSamples> samples{};
+    uint32_t sampleCount = 0; // interleaved int16 samples actually used
 };
+
+#ifdef _WIN32
 
 std::once_flag g_hostAudioOnce;
 std::atomic<bool> g_hostAudioReady{false};
@@ -112,6 +119,15 @@ HWAVEOUT g_waveOut = nullptr;
 HANDLE g_waveEvent = nullptr;
 std::mutex g_hostAudioMutex;
 std::vector<std::unique_ptr<HostAudioFrame>> g_hostAudioFrames;
+#else
+// SDL3 output: the device callback drains this queue. Each fully consumed guest
+// frame returns one credit, mirroring WinMM's WHDR_DONE completion pacing.
+std::once_flag g_hostAudioOnce;
+std::atomic<bool> g_hostAudioReady{false};
+SDL_AudioStream* g_sdlAudioStream = nullptr;
+std::mutex g_hostAudioMutex;
+std::deque<std::unique_ptr<HostAudioFrame>> g_hostAudioQueue;
+size_t g_hostAudioFrontOffset = 0; // bytes of the front frame already handed to SDL
 #endif
 
 bool AudioPumpFixedPeriodEnabled()
@@ -136,7 +152,7 @@ bool AudioPumpTraceEnabled()
 
 bool HostAudioOutputAllowed()
 {
-#ifdef _WIN32
+    {
     const char* output = std::getenv("MOJORECOMP_AUDIO_OUTPUT");
     if (output && *output && output[0] == '0')
         return false;
@@ -149,9 +165,7 @@ bool HostAudioOutputAllowed()
         !(force && *force && force[0] != '0'))
         return false;
     return true;
-#else
-    return false;
-#endif
+    }
 }
 
 bool HostAudioTraceEnabled()
@@ -249,6 +263,26 @@ int16_t FloatToPcm16(float value)
     return static_cast<int16_t>(std::lrintf(value * 32767.0f));
 }
 
+void OnHostAudioFrameConsumed()
+{
+    const uint64_t consumedFrames =
+        g_audioConsumedFrames.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (HostAudioTraceEnabled() &&
+        (consumedFrames <= 8 || (consumedFrames % 188u) == 0))
+    {
+        const double hostSeconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const uint64_t consumedSamples = consumedFrames * kChannelSamples;
+        const double audioSeconds = double(consumedSamples) / double(kRenderFrequency);
+        KLOG("XAudio clock host=%.6f frames=%llu samples=%llu audio=%.6f\n",
+             hostSeconds,
+             static_cast<unsigned long long>(consumedFrames),
+             static_cast<unsigned long long>(consumedSamples),
+             audioSeconds);
+    }
+    GrantAudioCredit();
+}
+
 #ifdef _WIN32
 void HostAudioReaperThread()
 {
@@ -280,22 +314,7 @@ void HostAudioReaperThread()
         {
             if (g_waveOut)
                 waveOutUnprepareHeader(g_waveOut, &frame->header, sizeof(frame->header));
-            const uint64_t consumedFrames =
-                g_audioConsumedFrames.fetch_add(1, std::memory_order_relaxed) + 1;
-            if (HostAudioTraceEnabled() &&
-                (consumedFrames <= 8 || (consumedFrames % 188u) == 0))
-            {
-                const double hostSeconds = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count();
-                const uint64_t consumedSamples = consumedFrames * kChannelSamples;
-                const double audioSeconds = double(consumedSamples) / double(kRenderFrequency);
-                KLOG("XAudio clock host=%.6f frames=%llu samples=%llu audio=%.6f\n",
-                     hostSeconds,
-                     static_cast<unsigned long long>(consumedFrames),
-                     static_cast<unsigned long long>(consumedSamples),
-                     audioSeconds);
-            }
-            GrantAudioCredit();
+            OnHostAudioFrameConsumed();
         }
     }
 }
@@ -342,11 +361,84 @@ bool EnsureHostAudioOutput()
 
     return g_hostAudioReady.load(std::memory_order_acquire);
 }
+#else
+void SDLCALL HostAudioStreamCallback(void*, SDL_AudioStream* stream,
+                                     int additionalAmount, int)
+{
+    uint32_t completed = 0;
+    {
+        std::lock_guard lock(g_hostAudioMutex);
+        while (additionalAmount > 0 && !g_hostAudioQueue.empty())
+        {
+            HostAudioFrame& front = *g_hostAudioQueue.front();
+            const size_t frameBytes = size_t(front.sampleCount) * sizeof(int16_t);
+            const size_t remaining = frameBytes - g_hostAudioFrontOffset;
+            const size_t chunk = std::min(remaining, size_t(additionalAmount));
+            SDL_PutAudioStreamData(
+                stream,
+                reinterpret_cast<const uint8_t*>(front.samples.data()) + g_hostAudioFrontOffset,
+                static_cast<int>(chunk));
+            additionalAmount -= static_cast<int>(chunk);
+            g_hostAudioFrontOffset += chunk;
+            if (g_hostAudioFrontOffset >= frameBytes)
+            {
+                g_hostAudioQueue.pop_front();
+                g_hostAudioFrontOffset = 0;
+                ++completed;
+            }
+        }
+    }
+    // An underrun is padded with silence by SDL; the guest keeps its credits.
+    for (uint32_t i = 0; i < completed; ++i)
+        OnHostAudioFrameConsumed();
+}
+
+bool EnsureHostAudioOutput()
+{
+    if (!HostAudioOutputAllowed())
+        return false;
+
+    std::call_once(g_hostAudioOnce, [] {
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+        {
+            KLOG("XAudio host output: SDL audio init failed (%s); using timer pacing\n",
+                 SDL_GetError());
+            return;
+        }
+        SDL_AudioSpec spec{};
+        spec.format = SDL_AUDIO_S16;
+        spec.channels = kOutputChannels;
+        spec.freq = kRenderFrequency;
+        // Small device buffer keeps latency close to the WinMM 8x256 queue.
+        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+        g_sdlAudioStream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                                     HostAudioStreamCallback, nullptr);
+        if (!g_sdlAudioStream)
+        {
+            KLOG("XAudio host output: SDL_OpenAudioDeviceStream failed (%s); using timer pacing\n",
+                 SDL_GetError());
+            return;
+        }
+        SDL_ResumeAudioStreamDevice(g_sdlAudioStream);
+        g_hostAudioReady.store(true, std::memory_order_release);
+        KLOG("XAudio host output: SDL3 (%s) stereo PCM16 %u Hz, guest 6ch x %u samples, queue=%u\n",
+             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "unknown",
+             kRenderFrequency, kChannelSamples, kAudioQueueDepth);
+    });
+
+    return g_hostAudioReady.load(std::memory_order_acquire);
+}
+#endif
 
 bool SubmitHostAudioFrame(const be<uint32_t>* frame)
 {
+#ifdef _WIN32
     if (!frame || !g_hostAudioReady.load(std::memory_order_acquire) || !g_waveOut)
         return false;
+#else
+    if (!frame || !g_hostAudioReady.load(std::memory_order_acquire) || !g_sdlAudioStream)
+        return false;
+#endif
 
     auto output = std::make_unique<HostAudioFrame>();
     // XAudio's render callback is normally paced by the physical 48 kHz
@@ -465,6 +557,14 @@ bool SubmitHostAudioFrame(const be<uint32_t>* frame)
         }
     }
 
+    output->sampleCount = outputFrameSamples;
+#ifndef _WIN32
+    {
+        std::lock_guard lock(g_hostAudioMutex);
+        g_hostAudioQueue.push_back(std::move(output));
+    }
+    return true;
+#else
     output->header.lpData = reinterpret_cast<LPSTR>(output->samples.data());
     output->header.dwBufferLength = static_cast<DWORD>(outputFrameSamples * sizeof(int16_t));
     output->header.dwFlags = 0;
@@ -505,11 +605,8 @@ bool SubmitHostAudioFrame(const be<uint32_t>* frame)
         return false;
     }
     return true;
-}
-#else
-bool EnsureHostAudioOutput() { return false; }
-bool SubmitHostAudioFrame(const be<uint32_t>*) { return false; }
 #endif
+}
 
 uint32_t& XmaMmioRaw(uint32_t address)
 {
@@ -1089,6 +1186,16 @@ void SetDebugPaused(bool paused) noexcept
             KLOG("XAudio debug pause: waveOut%s failed (%u)\n",
                  paused ? "Pause" : "Restart", static_cast<unsigned>(result));
         }
+    }
+#else
+    // Pausing the device stops the callback, so queued frames (and the guest
+    // audio clock) freeze in place and resume from the same sample.
+    if (g_hostAudioReady.load(std::memory_order_acquire) && g_sdlAudioStream)
+    {
+        if (paused)
+            SDL_PauseAudioStreamDevice(g_sdlAudioStream);
+        else
+            SDL_ResumeAudioStreamDevice(g_sdlAudioStream);
     }
 #endif
 

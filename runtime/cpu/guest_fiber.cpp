@@ -1,9 +1,15 @@
 #include "guest_fiber.h"
 #include "../kernel/memory.h"
 
+#if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include "../host/win_compat.h"
+#include <sys/mman.h>
+#include <ucontext.h>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -11,6 +17,83 @@
 
 namespace mojorecomp::fiber {
 namespace {
+
+#if !defined(_WIN32)
+// Minimal Win32-fiber equivalent on top of ucontext. glibc's swapcontext saves
+// and restores the x87/SSE control state, matching FIBER_FLAG_FLOAT_SWITCH.
+struct HostFiber {
+    ucontext_t context{};
+    void* stack = nullptr;
+    size_t stackSize = 0;
+};
+using FiberEntry = void (*)(void*);
+thread_local HostFiber* t_currentHostFiber = nullptr;
+thread_local FiberEntry t_pendingEntry = nullptr;
+
+void HostFiberTrampoline()
+{
+    t_pendingEntry(nullptr);
+    std::abort();
+}
+
+void* ConvertThreadToHostFiber()
+{
+    auto* fiber = new HostFiber();
+    t_currentHostFiber = fiber;
+    return fiber;
+}
+
+void* CreateHostFiber(size_t stackSize, FiberEntry entry)
+{
+    auto* fiber = new HostFiber();
+    const long page = sysconf(_SC_PAGESIZE);
+    fiber->stackSize = stackSize + static_cast<size_t>(page);
+    fiber->stack = mmap(nullptr, fiber->stackSize, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (fiber->stack == MAP_FAILED) {
+        delete fiber;
+        return nullptr;
+    }
+    // Guard page at the low end catches native stack overflow.
+    mprotect(fiber->stack, static_cast<size_t>(page), PROT_NONE);
+    if (getcontext(&fiber->context) != 0) {
+        munmap(fiber->stack, fiber->stackSize);
+        delete fiber;
+        return nullptr;
+    }
+    fiber->context.uc_stack.ss_sp = fiber->stack;
+    fiber->context.uc_stack.ss_size = fiber->stackSize;
+    fiber->context.uc_link = nullptr;
+    t_pendingEntry = entry;
+    makecontext(&fiber->context, HostFiberTrampoline, 0);
+    return fiber;
+}
+
+void SwitchToHostFiber(void* target)
+{
+    HostFiber* from = t_currentHostFiber;
+    auto* to = static_cast<HostFiber*>(target);
+    t_currentHostFiber = to;
+    swapcontext(&from->context, &to->context);
+}
+
+void* GetCurrentHostFiber() { return t_currentHostFiber; }
+
+void DeleteHostFiber(void* handle)
+{
+    auto* fiber = static_cast<HostFiber*>(handle);
+    if (fiber->stack)
+        munmap(fiber->stack, fiber->stackSize);
+    delete fiber;
+}
+
+void ConvertHostFiberToThread()
+{
+    delete t_currentHostFiber;
+    t_currentHostFiber = nullptr;
+}
+#endif
+
 struct Fiber {
     void* host = nullptr;
     uint32_t guest = 0;
@@ -31,7 +114,11 @@ thread_local ThreadFibers state;
     std::abort();
 }
 
+#if defined(_WIN32)
 void WINAPI Enter(void*) {
+#else
+void Enter(void*) {
+#endif
     auto& ctx = *state.context;
     // SwitchToFiber restores host FP control too. The generated switch has
     // already loaded the target FPSCR; synchronize it after the host switch.
@@ -55,16 +142,25 @@ void Begin(PPCContext& ctx, uint32_t target, uint32_t pcr) {
     if (!state.root) {
         auto root = std::make_unique<Fiber>();
         root->guest = source;
+#if defined(_WIN32)
         state.convertedThread = !IsThreadAFiber();
         root->host = state.convertedThread
             ? ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH) : GetCurrentFiber();
+#else
+        state.convertedThread = GetCurrentHostFiber() == nullptr;
+        root->host = state.convertedThread ? ConvertThreadToHostFiber() : GetCurrentHostFiber();
+#endif
         if (!root->host)
             Fail("ConvertThreadToFiberEx failed");
         state.root = state.current = root.get();
         state.context = &ctx;
         state.fibers.emplace(source, std::move(root));
     }
+#if defined(_WIN32)
     if (state.context != &ctx || state.current->host != GetCurrentFiber())
+#else
+    if (state.context != &ctx || state.current->host != GetCurrentHostFiber())
+#endif
         Fail("context or native thread ownership changed during a switch");
     if (state.current->guest != source) {
         // A guest may convert its original fiber back to a thread and later
@@ -108,14 +204,22 @@ void Commit(PPCContext& ctx, uint32_t sp, uint32_t thread,
         target->stackLimit = stackLimit;
         // Host call frames are larger than PPC frames. Never size the native
         // stack from the guest's small stack allocation.
+#if defined(_WIN32)
         target->host = CreateFiberEx(0x40000, 0x400000, FIBER_FLAG_FLOAT_SWITCH,
                                      Enter, nullptr);
+#else
+        target->host = CreateHostFiber(0x400000, Enter);
+#endif
         if (!target->host)
             Fail("CreateFiberEx failed");
         found = state.fibers.emplace(targetAddress, std::move(target)).first;
     }
     state.current = found->second.get();
+#if defined(_WIN32)
     SwitchToFiber(state.current->host);
+#else
+    SwitchToHostFiber(state.current->host);
+#endif
     if (state.current != source)
         Fail("resumed the wrong native fiber");
     ctx.fpscr.setcsr(ctx.fpscr.csr);
@@ -128,7 +232,11 @@ void ReleaseStack(uint32_t stackLimit) {
             continue;
         if (fiber == state.current)
             Fail("attempt to delete the active fiber stack");
+#if defined(_WIN32)
         DeleteFiber(fiber->host);
+#else
+        DeleteHostFiber(fiber->host);
+#endif
         state.fibers.erase(it);
         return;
     }
@@ -141,9 +249,15 @@ void Shutdown() {
         Fail("thread teardown must occur on its original native stack");
     for (const auto& [address, fiber] : state.fibers)
         if (fiber.get() != state.root)
+#if defined(_WIN32)
             DeleteFiber(fiber->host);
     if (state.convertedThread && !ConvertFiberToThread())
         Fail("ConvertFiberToThread failed");
+#else
+            DeleteHostFiber(fiber->host);
+    if (state.convertedThread)
+        ConvertHostFiberToThread();
+#endif
     state.fibers.clear();
     state.root = state.current = nullptr;
     state.context = nullptr;

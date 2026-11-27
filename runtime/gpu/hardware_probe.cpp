@@ -1,12 +1,43 @@
 #include "hardware_probe.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+
+#if !defined(_WIN32)
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#include <cstring>
+namespace {
+// Minimal loader shims so the probe below keeps one code path: SDL owns the
+// Vulkan loader (libvulkan.so.1) and the platform surface on Linux.
+using HMODULE = void*;
+HMODULE LoadVulkanLoader()
+{
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO) || !SDL_Vulkan_LoadLibrary(nullptr))
+        return nullptr;
+    return reinterpret_cast<HMODULE>(1);
+}
+void* GetProcAddress(HMODULE, const char* name)
+{
+    auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+    if (!gipa)
+        return nullptr;
+    if (std::strcmp(name, "vkGetInstanceProcAddr") == 0)
+        return reinterpret_cast<void*>(gipa);
+    return reinterpret_cast<void*>(gipa(VK_NULL_HANDLE, name));
+}
+void FreeLibrary(HMODULE)
+{
+    SDL_Vulkan_UnloadLibrary();
+}
+} // namespace
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -81,7 +112,11 @@ bool LoadInstance(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance inst
 
 int RunHardwareProbeJson()
 {
+#if defined(_WIN32)
     HMODULE vulkan = LoadLibraryW(L"vulkan-1.dll");
+#else
+    HMODULE vulkan = LoadVulkanLoader();
+#endif
     if (!vulkan)
     {
         std::fprintf(stderr, "hardware probe: Vulkan loader not found\n");
@@ -105,16 +140,22 @@ int RunHardwareProbeJson()
         return 1;
     }
 
+#if defined(_WIN32)
     const char* extensions[] = {
         VK_KHR_SURFACE_EXTENSION_NAME,
         VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
     };
+    const uint32_t extensionCount = 2;
+#else
+    Uint32 extensionCount = 0;
+    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
+#endif
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     application.pApplicationName = "MojoRecomp Hardware Probe";
     application.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     instanceInfo.pApplicationInfo = &application;
-    instanceInfo.enabledExtensionCount = 2;
+    instanceInfo.enabledExtensionCount = extensionCount;
     instanceInfo.ppEnabledExtensionNames = extensions;
 
     VkInstance instance = VK_NULL_HANDLE;
@@ -134,7 +175,9 @@ int RunHardwareProbeJson()
     PFN_vkGetPhysicalDeviceQueueFamilyProperties getQueueFamilyProperties = nullptr;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR getSurfaceSupport = nullptr;
     PFN_vkGetPhysicalDeviceSurfacePresentModesKHR getPresentModes = nullptr;
+#if defined(_WIN32)
     PFN_vkCreateWin32SurfaceKHR createWin32Surface = nullptr;
+#endif
     PFN_vkDestroySurfaceKHR destroySurface = nullptr;
     const bool loaded =
         LoadInstance(getInstanceProcAddr, instance, destroyInstance, "vkDestroyInstance") &&
@@ -146,7 +189,9 @@ int RunHardwareProbeJson()
         LoadInstance(getInstanceProcAddr, instance, getQueueFamilyProperties, "vkGetPhysicalDeviceQueueFamilyProperties") &&
         LoadInstance(getInstanceProcAddr, instance, getSurfaceSupport, "vkGetPhysicalDeviceSurfaceSupportKHR") &&
         LoadInstance(getInstanceProcAddr, instance, getPresentModes, "vkGetPhysicalDeviceSurfacePresentModesKHR") &&
+#if defined(_WIN32)
         LoadInstance(getInstanceProcAddr, instance, createWin32Surface, "vkCreateWin32SurfaceKHR") &&
+#endif
         LoadInstance(getInstanceProcAddr, instance, destroySurface, "vkDestroySurfaceKHR");
     if (!loaded)
     {
@@ -157,11 +202,16 @@ int RunHardwareProbeJson()
         return 1;
     }
 
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+#if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     surfaceInfo.hinstance = GetModuleHandleW(nullptr);
     surfaceInfo.hwnd = static_cast<HWND>(HostWindow_NativeHandle());
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
     if (createWin32Surface(instance, &surfaceInfo, nullptr, &surface) != VK_SUCCESS)
+#else
+    if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(HostWindow_NativeHandle()),
+                                  instance, nullptr, &surface))
+#endif
     {
         std::fprintf(stderr, "hardware probe: could not create Vulkan surface\n");
         destroyInstance(instance, nullptr);

@@ -1,4 +1,71 @@
 <div align="center">
+  <img src="launcher-linux/data/io.github.titanjack.Launcher.svg" width="150" alt="TitanJack icon">
+  <h1>TitanJack</h1>
+  <p><strong>Play Crash of the Titans natively on Linux.</strong></p>
+  <p>A Linux port of the <a href="https://github.com/OAleex/MojoRecomp">MojoRecomp</a> runtime plus a native GTK4 / libadwaita launcher.</p>
+  <p>
+    <a href="docs/LINUX.md"><b>Install guide</b></a> &middot;
+    <a href="docs/LINUX.es.md"><b>Guía en español</b></a> &middot;
+    <a href="#credits-and-legal"><b>Credits</b></a>
+  </p>
+</div>
+
+> [!IMPORTANT]
+> TitanJack does not include the game. You must provide your own legally obtained
+> Xbox 360 copy of **Crash of the Titans**. TitanJack is an unofficial fan project and is
+> not affiliated with or endorsed by Activision.
+
+## What is TitanJack?
+
+- **Native Linux runtime**: the Xbox 360 code of Crash of the Titans is recompiled to C++
+  by MojoRecomp and runs through Vulkan, SDL3 (window, input, audio) and PipeWire/PulseAudio.
+  No emulator, no Wine.
+- **TitanJack launcher**: installs the game from your ISO with SHA-256 verification,
+  builds the runtime on your computer, and gives you game settings, a Languages page,
+  play-time tracking, GameMode/MangoHud toggles, log viewer and an applications-menu entry.
+- **Languages**: launcher in English, Español and Português; game in English, Deutsch,
+  Français, Español, Italiano and Nederlands (Brazilian Portuguese through the
+  MojoRecomp Localization Pack).
+
+## Quick start (Linux)
+
+```bash
+git clone --recursive https://github.com/danielnop/TitanJack.git
+cd TitanJack
+./install.sh
+```
+
+Then open **TitanJack** from your applications menu, click **SET UP**, select your ISO
+and press **PLAY**. Step-by-step instructions, per-distribution packages and
+troubleshooting are in the [Linux guide](docs/LINUX.md) ([español](docs/LINUX.es.md)).
+
+| Distribution | Install command |
+| --- | --- |
+| Arch / CachyOS / EndeavourOS / Manjaro | `./install.sh` (pacman) |
+| Fedora 41+ | `./install.sh` (dnf) |
+| Debian 13+ / Ubuntu 25.04+ | `./install.sh` (apt) |
+| openSUSE Tumbleweed | `./install.sh` (zypper) |
+
+## Credits and legal
+
+- **MojoRecomp** by [OAleex](https://github.com/OAleex) and contributors
+  ([github.com/OAleex/MojoRecomp](https://github.com/OAleex/MojoRecomp)): the
+  recompilation project, runtime and Windows launcher that TitanJack is built on.
+  Everything below the line in this README is the original MojoRecomp documentation.
+- **XenonRecomp / XenosRecomp** by [hedge-dev](https://github.com/hedge-dev), plus the
+  other third-party projects listed in [Third-Party Notices](launcher/resources/THIRD_PARTY_NOTICES.md).
+- **Crash Bandicoot**, **Crash of the Titans**, **Crash: Mind Over Mutant**, their names,
+  logos, characters and artwork are trademarks and copyrights of **Activision Publishing,
+  Inc.** Crash of the Titans was developed by Radical Entertainment. The TitanJack icon is
+  fan artwork of the series' mask character and belongs to its rights holders
+  ([icon notice](launcher-linux/data/ICON-NOTICE.md)).
+- TitanJack's own code and the Linux port changes are released under the same
+  [ISC License](LICENSE) as MojoRecomp. The license does not cover game code, game data
+  or any material owned by other rights holders.
+
+---
+
+<div align="center">
   <img src="launcher/public/art/mojorecomp.png" width="190" alt="MojoRecomp logo">
   <h1>MojoRecomp</h1>
   <p>Native Windows ports of the Crash Bandicoot Titans games.</p>

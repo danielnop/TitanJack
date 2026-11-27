@@ -16,13 +16,25 @@ if(NOT DEFINED FFMPEG_ROOT OR NOT EXISTS "${FFMPEG_ROOT}/config_windows_x86_64.h
     message(FATAL_ERROR "FFMPEG_ROOT must point at the pinned wmarti/FFmpeg checkout")
 endif()
 
-if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "MojoRecomp's pinned FFmpeg build currently supports Windows x86_64 only")
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    message(FATAL_ERROR "MojoRecomp's pinned FFmpeg build supports Windows and Linux x86_64 only")
 endif()
 
 set(FFMPEG_OVERLAY "${CMAKE_CURRENT_SOURCE_DIR}/overlay")
 set(FFMPEG_COMMON_DEFINES HAVE_AV_CONFIG_H _USE_MATH_DEFINES)
-set(FFMPEG_ATOMICS_INCLUDE "${FFMPEG_ROOT}/compat/atomics/win32")
+if(WIN32)
+    set(FFMPEG_ATOMICS_INCLUDE "${FFMPEG_ROOT}/compat/atomics/win32")
+    set(FFMPEG_PREFIX_MAP_OPTIONS
+        "/clang:-ffile-prefix-map=${FFMPEG_ROOT}=ffmpeg-source"
+        "/clang:-fmacro-prefix-map=${FFMPEG_ROOT}=ffmpeg-source")
+else()
+    # C11 <stdatomic.h> is available on Linux toolchains; no compat shim needed.
+    set(FFMPEG_ATOMICS_INCLUDE "")
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(FFMPEG_PREFIX_MAP_OPTIONS
+        "-ffile-prefix-map=${FFMPEG_ROOT}=ffmpeg-source"
+        "-fmacro-prefix-map=${FFMPEG_ROOT}=ffmpeg-source")
+endif()
 
 # Keep libavutil as an object library and combine the selected FFmpeg code into
 # one replaceable DLL.  The runtime therefore contains no FFmpeg object code,
@@ -115,8 +127,7 @@ target_include_directories(libavutil PUBLIC "${FFMPEG_ROOT}" PRIVATE "${FFMPEG_A
 target_compile_definitions(libavutil PRIVATE ${FFMPEG_COMMON_DEFINES})
 target_compile_options(libavutil PRIVATE
     -w
-    "/clang:-ffile-prefix-map=${FFMPEG_ROOT}=ffmpeg-source"
-    "/clang:-fmacro-prefix-map=${FFMPEG_ROOT}=ffmpeg-source")
+    ${FFMPEG_PREFIX_MAP_OPTIONS})
 
 add_library(libavcodec SHARED
     $<TARGET_OBJECTS:libavutil>
@@ -206,9 +217,12 @@ target_include_directories(libavcodec PUBLIC "${FFMPEG_ROOT}" PRIVATE "${FFMPEG_
 target_compile_definitions(libavcodec PRIVATE ${FFMPEG_COMMON_DEFINES})
 target_compile_options(libavcodec PRIVATE
     -w
-    "/clang:-ffile-prefix-map=${FFMPEG_ROOT}=ffmpeg-source"
-    "/clang:-fmacro-prefix-map=${FFMPEG_ROOT}=ffmpeg-source")
-target_link_libraries(libavcodec PRIVATE bcrypt)
+    ${FFMPEG_PREFIX_MAP_OPTIONS})
+if(WIN32)
+    target_link_libraries(libavcodec PRIVATE bcrypt)
+else()
+    target_link_libraries(libavcodec PRIVATE m pthread)
+endif()
 
 set_target_properties(libavutil libavcodec PROPERTIES
     WINDOWS_EXPORT_ALL_SYMBOLS ON
@@ -217,3 +231,10 @@ set_target_properties(libavutil libavcodec PROPERTIES
 set_target_properties(libavcodec PROPERTIES
     RUNTIME_OUTPUT_NAME "mojorecomp-ffmpeg"
     ARCHIVE_OUTPUT_NAME "libavcodec")
+if(NOT WIN32)
+    # Same replaceable shared-library boundary as the Windows DLL.
+    set_target_properties(libavcodec PROPERTIES
+        OUTPUT_NAME "mojorecomp-ffmpeg")
+    set_target_properties(libavutil libavcodec PROPERTIES
+        C_VISIBILITY_PRESET default)
+endif()

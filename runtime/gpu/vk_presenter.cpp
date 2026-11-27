@@ -1,14 +1,23 @@
 #include "vk_presenter.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include "../host/win_compat.h"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#endif
+#include "../host/keyboard.h"
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 
+#if defined(_WIN32)
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
@@ -408,7 +417,11 @@ void AccumulatePerfDepthState(uint32_t depthControl, uint32_t stencilFront,
     state.scissorPixels = scissorPixels;
 }
 
+#if defined(_WIN32)
 HMODULE g_vulkanModule = nullptr;
+#else
+bool g_vulkanModule = false;
+#endif
 VkInstance g_instance = VK_NULL_HANDLE;
 VkPhysicalDevice g_physicalDevice = VK_NULL_HANDLE;
 VkDevice g_device = VK_NULL_HANDLE;
@@ -908,7 +921,7 @@ bool TraceDrawFrame(uint64_t frame)
 
     static uint64_t tracedFrame = 0;
     static bool keyWasDown = false;
-    const bool keyDown = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
+    const bool keyDown = HostKeyboard_Down(VK_F12);
     if (keyDown && !keyWasDown)
     {
         // Input is sampled while the current guest frame is already being
@@ -1575,7 +1588,9 @@ PFN_vkGetPhysicalDeviceSurfaceSupportKHR p_vkGetPhysicalDeviceSurfaceSupportKHR 
 PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR = nullptr;
 PFN_vkGetPhysicalDeviceSurfaceFormatsKHR p_vkGetPhysicalDeviceSurfaceFormatsKHR = nullptr;
 PFN_vkGetPhysicalDeviceSurfacePresentModesKHR p_vkGetPhysicalDeviceSurfacePresentModesKHR = nullptr;
+#if defined(_WIN32)
 PFN_vkCreateWin32SurfaceKHR p_vkCreateWin32SurfaceKHR = nullptr;
+#endif
 PFN_vkDestroySurfaceKHR p_vkDestroySurfaceKHR = nullptr;
 PFN_vkCreateDevice p_vkCreateDevice = nullptr;
 
@@ -12393,6 +12408,7 @@ bool VkPresenter_Init(void* nativeWindow, uint32_t width, uint32_t height)
     g_internalExtent = InternalExtentForLogical(width, height);
     g_outputExtent = {width, height};
 
+#if defined(_WIN32)
     g_vulkanModule = LoadLibraryW(L"vulkan-1.dll");
     if (!g_vulkanModule)
     {
@@ -12401,6 +12417,19 @@ bool VkPresenter_Init(void* nativeWindow, uint32_t width, uint32_t height)
     }
     p_vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
         GetProcAddress(g_vulkanModule, "vkGetInstanceProcAddr"));
+#else
+    if (!g_vulkanModule)
+    {
+        if (!SDL_Vulkan_LoadLibrary(nullptr))
+        {
+            KLOG("Vulkan loader not found: %s\n", SDL_GetError());
+            return false;
+        }
+        g_vulkanModule = true;
+    }
+    p_vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        SDL_Vulkan_GetVkGetInstanceProcAddr());
+#endif
     if (!p_vkGetInstanceProcAddr)
         return false;
     p_vkCreateInstance = reinterpret_cast<PFN_vkCreateInstance>(
@@ -12414,10 +12443,23 @@ bool VkPresenter_Init(void* nativeWindow, uint32_t width, uint32_t height)
     app.pEngineName = "MojoRecomp";
     app.engineVersion = VK_MAKE_VERSION(0, 2, 0);
     app.apiVersion = VK_API_VERSION_1_3;
+#if defined(_WIN32)
     const char* instanceExtensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    const uint32_t instanceExtensionCount = 2;
+#else
+    // SDL reports the surface extensions for the active video driver
+    // (VK_KHR_surface plus xlib/xcb/wayland).
+    Uint32 instanceExtensionCount = 0;
+    const char* const* instanceExtensions = SDL_Vulkan_GetInstanceExtensions(&instanceExtensionCount);
+    if (!instanceExtensions || !instanceExtensionCount)
+    {
+        KLOG("SDL_Vulkan_GetInstanceExtensions failed: %s\n", SDL_GetError());
+        return false;
+    }
+#endif
     VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     instanceInfo.pApplicationInfo = &app;
-    instanceInfo.enabledExtensionCount = 2;
+    instanceInfo.enabledExtensionCount = instanceExtensionCount;
     instanceInfo.ppEnabledExtensionNames = instanceExtensions;
     VkResult result = p_vkCreateInstance(&instanceInfo, nullptr, &g_instance);
     if (result != VK_SUCCESS)
@@ -12440,18 +12482,29 @@ bool VkPresenter_Init(void* nativeWindow, uint32_t width, uint32_t height)
     loaded &= LoadInstance(p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     loaded &= LoadInstance(p_vkGetPhysicalDeviceSurfaceFormatsKHR, "vkGetPhysicalDeviceSurfaceFormatsKHR");
     loaded &= LoadInstance(p_vkGetPhysicalDeviceSurfacePresentModesKHR, "vkGetPhysicalDeviceSurfacePresentModesKHR");
+#if defined(_WIN32)
     loaded &= LoadInstance(p_vkCreateWin32SurfaceKHR, "vkCreateWin32SurfaceKHR");
+#endif
     loaded &= LoadInstance(p_vkDestroySurfaceKHR, "vkDestroySurfaceKHR");
     loaded &= LoadInstance(p_vkCreateDevice, "vkCreateDevice");
     loaded &= LoadInstance(p_vkGetDeviceProcAddr, "vkGetDeviceProcAddr");
     if (!loaded)
         return false;
 
+#if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     surfaceInfo.hinstance = GetModuleHandleW(nullptr);
     surfaceInfo.hwnd = static_cast<HWND>(nativeWindow);
     if (p_vkCreateWin32SurfaceKHR(g_instance, &surfaceInfo, nullptr, &g_surface) != VK_SUCCESS)
         return false;
+#else
+    if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(nativeWindow), g_instance,
+                                  nullptr, &g_surface))
+    {
+        KLOG("SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
+        return false;
+    }
+#endif
 
     uint32_t physicalCount = 0;
     if (p_vkEnumeratePhysicalDevices(g_instance, &physicalCount, nullptr) != VK_SUCCESS || !physicalCount)
@@ -14802,8 +14855,14 @@ void VkPresenter_Shutdown()
         p_vkDestroySurfaceKHR(g_instance, g_surface, nullptr);
     if (g_instance && p_vkDestroyInstance)
         p_vkDestroyInstance(g_instance, nullptr);
+#if defined(_WIN32)
     if (g_vulkanModule)
         FreeLibrary(g_vulkanModule);
+#else
+    if (g_vulkanModule)
+        SDL_Vulkan_UnloadLibrary();
+    g_vulkanModule = false;
+#endif
 
     g_active = false;
     g_frameOpen = false;

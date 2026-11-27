@@ -16,23 +16,35 @@ set_target_properties(extract-xiso PROPERTIES
     C_EXTENSIONS YES)
 
 target_compile_definitions(extract-xiso PRIVATE
-    WIN32
     NDEBUG
-    _CONSOLE
-    NO_FTP
-    BYTE_ORDER=1234
-    BIG_ENDIAN=4321
-    _CRT_SECURE_NO_WARNINGS)
+    NO_FTP)
+if(WIN32)
+    target_compile_definitions(extract-xiso PRIVATE
+        WIN32
+        _CONSOLE
+        BYTE_ORDER=1234
+        BIG_ENDIAN=4321
+        _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_definitions(extract-xiso PRIVATE _GNU_SOURCE __LINUX__ _LARGEFILE64_SOURCE)
+endif()
 
 if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
     target_compile_options(extract-xiso PRIVATE /O2)
 endif()
 
-if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
     target_compile_options(extract-xiso PRIVATE
         /clang:-std=gnu89
         /clang:-Wno-deprecated-declarations
         /clang:-Wno-deprecated-non-prototype)
+elseif(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(extract-xiso PRIVATE
+        -std=gnu89
+        -Wno-deprecated-declarations
+        -Wno-deprecated-non-prototype)
 endif()
 
-target_link_libraries(extract-xiso PRIVATE ws2_32)
+if(WIN32)
+    target_link_libraries(extract-xiso PRIVATE ws2_32)
+endif()

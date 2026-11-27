@@ -19,3 +19,9 @@ set_target_properties(mojorecomp_lzx PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     WINDOWS_EXPORT_ALL_SYMBOLS ON
     C_VISIBILITY_PRESET hidden)
+if(NOT WIN32)
+    # WINDOWS_EXPORT_ALL_SYMBOLS has no ELF equivalent; export lzxd_* normally.
+    set_target_properties(mojorecomp_lzx PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+        C_VISIBILITY_PRESET default)
+endif()

@@ -1,12 +1,19 @@
 #include "input.h"
 #include "input_merge.h"
 #include "window.h"
+#include "keyboard.h"
 #include "../debug_mode.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include <cstdint>
+using UINT = unsigned int;
+using DWORD = uint32_t;
+#endif
 
 #if defined(MOJORECOMP_HAS_SDL3)
 #include <SDL3/SDL.h>
@@ -61,7 +68,7 @@ uint32_t InputPollCacheUs()
 
 bool Down(int key)
 {
-    return (GetAsyncKeyState(key) & 0x8000) != 0;
+    return HostKeyboard_Down(key);
 }
 
 uint16_t DiagnosticButtonByName(const std::string& name)
@@ -117,6 +124,7 @@ void ApplyDiagnosticAction(HostInputState& state, uint16_t button,
     }
 }
 
+#if defined(_WIN32)
 // Keep the XInput dependency optional.  This lets the runtime build on a stock
 // Windows SDK and still accepts Xbox-compatible pads when the system DLL is
 // present.  PlayStation pads exposed through an XInput compatibility layer are
@@ -225,6 +233,7 @@ uint8_t NormalizeJoyTrigger(DWORD value, UINT minimum, UINT maximum)
         return 0;
     return static_cast<uint8_t>(std::clamp(normalized * 255.0, 0.0, 255.0));
 }
+#endif // _WIN32
 
 #if defined(MOJORECOMP_HAS_SDL3)
 int16_t InvertSdlAxis(int16_t value)
@@ -304,7 +313,9 @@ struct ControllerSelection
 {
     ControllerBackend backend = ControllerBackend::None;
     UINT id = 0;
+#if defined(_WIN32)
     JOYCAPSW caps{};
+#endif
 #if defined(MOJORECOMP_HAS_SDL3)
     SDL_Gamepad* gamepad = nullptr;
 #endif
@@ -336,6 +347,7 @@ void ClearControllerSelection(ControllerSelection& selected)
     selected = {};
 }
 
+#if defined(_WIN32)
 void MergePov(HostInputState& state, DWORD pov)
 {
     if (pov == JOY_POVCENTERED || pov == 0xFFFFu)
@@ -418,6 +430,7 @@ bool MergeWinMmController(HostInputState& state, UINT id, const JOYCAPSW& caps)
             NormalizeJoyTrigger(info.dwVpos, caps.wVmin, caps.wVmax));
     return true;
 }
+#endif // _WIN32
 
 void MergeController(HostInputState& state, uint32_t playerIndex)
 {
@@ -425,7 +438,9 @@ void MergeController(HostInputState& state, uint32_t playerIndex)
         return;
 
     std::lock_guard lock(g_controllerMutex);
+#if defined(_WIN32)
     const auto getState = GetXInput();
+#endif
     auto& selected = g_controllers[playerIndex];
 
     // Keep using the currently selected device while it is alive. If it is
@@ -441,6 +456,7 @@ void MergeController(HostInputState& state, uint32_t playerIndex)
     }
     else
 #endif
+#if defined(_WIN32)
     if (selected.backend == ControllerBackend::XInput && getState)
     {
         XInputStateNative native{};
@@ -461,6 +477,10 @@ void MergeController(HostInputState& state, uint32_t playerIndex)
                      playerIndex + 1, selected.id);
         ClearControllerSelection(selected);
     }
+#else
+    {
+    }
+#endif
 
     const auto now = std::chrono::steady_clock::now();
     if (now < selected.nextScan)
@@ -509,6 +529,7 @@ void MergeController(HostInputState& state, uint32_t playerIndex)
     }
 #endif
 
+#if defined(_WIN32)
     if (getState)
     {
         for (DWORD id = 0; id < 4; ++id)
@@ -554,6 +575,7 @@ void MergeController(HostInputState& state, uint32_t playerIndex)
         MergeWinMmController(state, id, selected.caps);
         return;
     }
+#endif // _WIN32
 }
 
 void MergeKeyboard(HostInputState& state, uint32_t playerIndex)
@@ -918,6 +940,7 @@ void HostInput_SetVibration(uint32_t playerIndex, uint16_t leftMotor,
         return;
     }
 #endif
+#if defined(_WIN32)
     if (selected.backend == ControllerBackend::XInput)
     {
         if (const auto setState = SetXInput())
@@ -926,4 +949,5 @@ void HostInput_SetVibration(uint32_t playerIndex, uint16_t leftMotor,
             setState(selected.id, &vibration);
         }
     }
+#endif
 }

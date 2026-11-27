@@ -1,9 +1,12 @@
 #include "debug_mode.h"
 #include "debug_hotkey_sequence.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
+#include "host/keyboard.h"
 
 #include "cpu/timebase.h"
 #include "audio/xaudio.h"
@@ -111,7 +114,7 @@ bool Pressed(int vk)
     {
         if (key.vk != vk)
             continue;
-        const bool now = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const bool now = HostKeyboard_Down(vk);
         const bool edge = now && !key.down;
         key.down = now;
         return edge;
@@ -291,9 +294,14 @@ void PollHotkeys()
 
     // Debug keys are local to the game. Do not let F-keys typed in another
     // application mutate a running title in the background.
+#if defined(_WIN32)
     const HWND gameWindow = reinterpret_cast<HWND>(HostWindow_NativeHandle());
     if (gameWindow && GetForegroundWindow() != gameWindow)
         return;
+#else
+    if (HostWindow_NativeHandle() && !HostWindow_AcceptsInput())
+        return;
+#endif
 
     if (Pressed(VK_F9))
     {

@@ -18,6 +18,11 @@ std::filesystem::path ExeDir()
                                             static_cast<DWORD>(buffer.size()));
     if (length && length < buffer.size())
         return std::filesystem::path(buffer.data(), buffer.data() + length).parent_path();
+#elif defined(__linux__)
+    std::error_code ec;
+    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && !self.empty())
+        return self.parent_path();
 #endif
     return std::filesystem::current_path();
 }
