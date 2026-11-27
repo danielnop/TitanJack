@@ -59,9 +59,11 @@ troubleshooting are in the [Linux guide](docs/LINUX.md) ([español](docs/LINUX.e
   Inc.** Crash of the Titans was developed by Radical Entertainment. The TitanJack icon is
   fan artwork of the series' mask character and belongs to its rights holders
   ([icon notice](launcher-linux/data/ICON-NOTICE.md)).
-- TitanJack's own code and the Linux port changes are released under the same
-  [ISC License](LICENSE) as MojoRecomp. The license does not cover game code, game data
-  or any material owned by other rights holders.
+- **License:** TitanJack is released under the [ISC License](LICENSE),
+  Copyright (c) 2026 TitanJack (danx_7 / danielnop). The original MojoRecomp code keeps
+  its own notice, Copyright (c) 2026 Alex "OAleex" Félix, as the ISC License requires.
+  The license does not cover game code, game data or any material owned by other rights
+  holders.
 
 ---
 

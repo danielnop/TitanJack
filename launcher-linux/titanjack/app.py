@@ -1043,9 +1043,13 @@ class LauncherApp(Adw.Application):
             website=REPO_URL,
             issue_url=REPO_URL + "/issues",
             license_type=Gtk.License.CUSTOM,
-            license="TitanJack and the MojoRecomp Linux port are distributed under the "
-                    "ISC License (see LICENSE). This does not cover game code, game data, "
-                    "names, logos, characters or artwork owned by other rights holders.",
+            copyright="© 2026 TitanJack (danx_7)",
+            license="TitanJack is distributed under the ISC License (see LICENSE).\n"
+                    "Copyright (c) 2026 TitanJack (danx_7 / danielnop) - TitanJack launcher "
+                    "and Linux port.\n"
+                    "Copyright (c) 2026 Alex \"OAleex\" Félix - original MojoRecomp code.\n\n"
+                    "The license does not cover game code, game data, names, logos, "
+                    "characters or artwork owned by other rights holders.",
             comments=_("Native Linux launcher for the MojoRecomp ports. You must provide your own legally obtained Xbox 360 game."))
         about.add_credit_section("MojoRecomp", [
             "OAleex and the MojoRecomp contributors https://github.com/OAleex/MojoRecomp",
