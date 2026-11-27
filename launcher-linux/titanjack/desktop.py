@@ -69,9 +69,13 @@ def is_integrated() -> bool:
 
 
 def _refresh_caches() -> None:
+    # KDE Plasma keeps its own application database (sycoca); rebuild it so a
+    # replaced icon or moved launcher shows up without logging out.
     for command in (["update-desktop-database", "-q", str(APPLICATIONS_DIR)],
                     ["gtk-update-icon-cache", "-q", "-t", "-f",
-                     str(ICON_DIR.parents[1])]):
+                     str(ICON_DIR.parents[1])],
+                    ["kbuildsycoca6"],
+                    ["kbuildsycoca5"]):
         if shutil.which(command[0]):
             subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            check=False)
