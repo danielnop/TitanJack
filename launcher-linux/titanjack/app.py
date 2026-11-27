@@ -24,7 +24,7 @@ APP_NAME = "TitanJack"
 REPO_URL = "https://github.com/danielnop/TitanJack"
 ICON_FILE = Path(__file__).resolve().parents[1] / "data" / "io.github.titanjack.Launcher.svg"
 APP_ID = "io.github.titanjack.Launcher"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 CSS = b"""
 .hero {
