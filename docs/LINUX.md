@@ -169,14 +169,31 @@ git pull --recurse-submodules
 
 Then open TitanJack, go to **Launch Options** and click **Rebuild**.
 
-Remove the menu entry only (keeps everything else):
+Uninstall with the included uninstaller:
 
 ```bash
-launcher-linux/uninstall-desktop-entry.sh
+./uninstall.sh
 ```
 
-Remove everything: delete the `TitanJack` folder and, if you want, the folders listed in
-[Where your files are](#6-where-your-files-are). Saves are never deleted automatically.
+It asks for your language, then lets you choose what to remove and shows a summary
+before deleting anything:
+
+| Item | Removed by default |
+| --- | --- |
+| Applications menu entry and icon | Yes |
+| Launcher settings (language, library, play time) | Yes |
+| Game graphics settings, cache and logs | Yes (asks) |
+| Installed game files | No (asks) |
+| Saved games | No (asks, cannot be undone) |
+| The TitanJack folder itself | No (asks) |
+
+Your ISO is never touched, and system packages are not removed because other
+applications may use them.
+
+Non-interactive options: `./uninstall.sh --yes` (defaults only), `./uninstall.sh --all`
+(also game files and the TitanJack folder; saves only with `--remove-saves`).
+
+To remove only the menu entry: `launcher-linux/uninstall-desktop-entry.sh`.
 
 ## 8. Troubleshooting
 

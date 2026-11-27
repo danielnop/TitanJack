@@ -36,7 +36,7 @@ cd TitanJack
 ```
 
 Then open **TitanJack** from your applications menu, click **SET UP**, select your ISO
-and press **PLAY**. Step-by-step instructions, per-distribution packages and
+and press **PLAY**. To remove it later, run `./uninstall.sh`. Step-by-step instructions, per-distribution packages and
 troubleshooting are in the [Linux guide](docs/LINUX.md) ([español](docs/LINUX.es.md)).
 
 | Distribution | Install command |

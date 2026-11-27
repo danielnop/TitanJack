@@ -165,15 +165,32 @@ git pull --recurse-submodules
 
 Después abre TitanJack, ve a **Opciones** y pulsa **Recompilar**.
 
-Quitar solo la entrada del menú (conserva todo lo demás):
+Desinstalar con el desinstalador incluido:
 
 ```bash
-launcher-linux/uninstall-desktop-entry.sh
+./uninstall.sh
 ```
 
-Quitar todo: borra la carpeta `TitanJack` y, si quieres, las carpetas de
-[Dónde están tus archivos](#6-dónde-están-tus-archivos). Las partidas nunca se borran
-automáticamente.
+Te pregunta el idioma, te deja elegir qué borrar y muestra un resumen antes de borrar
+nada:
+
+| Elemento | Se borra por defecto |
+| --- | --- |
+| Entrada del menú de aplicaciones e icono | Sí |
+| Ajustes del launcher (idioma, biblioteca, tiempo jugado) | Sí |
+| Ajustes gráficos del juego, caché y logs | Sí (pregunta) |
+| Archivos del juego instalado | No (pregunta) |
+| Partidas guardadas | No (pregunta, no se puede deshacer) |
+| La propia carpeta de TitanJack | No (pregunta) |
+
+Tu ISO nunca se toca, y los paquetes del sistema no se quitan porque otras aplicaciones
+pueden usarlos.
+
+Opciones sin preguntas: `./uninstall.sh --yes` (solo lo predeterminado),
+`./uninstall.sh --all` (también el juego y la carpeta de TitanJack; las partidas solo con
+`--remove-saves`).
+
+Para quitar solo la entrada del menú: `launcher-linux/uninstall-desktop-entry.sh`.
 
 ## 8. Solución de problemas
 
