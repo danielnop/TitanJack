@@ -1908,7 +1908,31 @@ uint32_t NtReadFile_x(uint32_t handle, uint32_t event, uint32_t apcRoutine,
             Seek64(file->fp, static_cast<int64_t>(offset), SEEK_SET);
     }
     const int64_t readStart = Tell64(file->fp);
+#if defined(_WIN32)
     const size_t got = std::fread(buffer, 1, length, file->fp);
+#else
+    // Guest pages captured by the GPU snapshot cache can be write-protected.
+    // A read(2) straight into them would fail with EFAULT instead of taking the
+    // write-tracking fault, so stage through a host buffer and copy in user space.
+    size_t got = 0;
+    {
+        constexpr size_t kChunk = 1u << 20;
+        thread_local std::vector<uint8_t> staging;
+        if (staging.size() < kChunk)
+            staging.resize(kChunk);
+        while (got < length)
+        {
+            const size_t want = std::min<size_t>(kChunk, length - got);
+            const size_t chunk = std::fread(staging.data(), 1, want, file->fp);
+            if (!chunk)
+                break;
+            std::memcpy(buffer + got, staging.data(), chunk);
+            got += chunk;
+            if (chunk < want)
+                break;
+        }
+    }
+#endif
     const uint32_t status = got == 0 && length != 0 ? kStatusEndOfFile : kStatusSuccess;
     iosb->Status = status;
     iosb->Information = static_cast<uint32_t>(got);

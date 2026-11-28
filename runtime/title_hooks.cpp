@@ -34,6 +34,9 @@ mojorecomp::host::FrameRatePolicy ActiveTitleFrameRatePolicy()
 }
 
 bool NativeFibersEnabled() {
+    // Called from the guest context-switch hooks thousands of times per second;
+    // read the environment once (getenv is a linear scan of environ).
+    static const bool enabled = [] {
     const char* value = std::getenv("MOJORECOMP_NATIVE_FIBERS");
     // Crash of the Titans relies on these context-switch hooks during normal
     // frontend/game boot. Keeping native fibers opt-in leaves the guest alive
@@ -42,11 +45,16 @@ bool NativeFibersEnabled() {
     // production default; setting MOJORECOMP_NATIVE_FIBERS=0 is retained only for
     // explicit regression/diagnostic comparisons with the old fallback path.
     return !value || !*value || value[0] != '0';
+    }();
+    return enabled;
 }
 
 bool ProgressDiagnosticsEnabled() {
-    const char* value = std::getenv("MOJORECOMP_PROGRESS_DIAGNOSTICS");
-    return value && value[0] == '1';
+    static const bool enabled = [] {
+        const char* value = std::getenv("MOJORECOMP_PROGRESS_DIAGNOSTICS");
+        return value && value[0] == '1';
+    }();
+    return enabled;
 }
 
 uint32_t GpuPollYieldInterval() {

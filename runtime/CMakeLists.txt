@@ -446,6 +446,7 @@ set(MOJORECOMP_KERNEL_SOURCES
     host/timing.cpp
     $<IF:$<BOOL:${WIN32}>,host/system_font_atlas.cpp,host/system_font_atlas_freetype.cpp>
     host/keyboard.cpp
+    host/sample_profiler.cpp
     $<IF:$<BOOL:${WIN32}>,host/window.cpp,host/window_sdl.cpp>
     audio/xaudio.cpp
     audio/xma_decoder.cpp

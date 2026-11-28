@@ -14,6 +14,19 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <csignal>
+#include <signal.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#endif
+
+// Write tracking keeps captured guest ranges cached until the guest writes to
+// one of their pages: tracked pages are made read-only, and the first write
+// fault bumps the page generation and makes it writable again. Windows uses
+// VirtualProtect + a vectored exception handler; POSIX uses mprotect + SIGSEGV.
+#if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__))
+#define MOJORECOMP_SNAPSHOT_WRITE_TRACKING 1
 #endif
 
 namespace mojorecomp::gpu {
@@ -75,9 +88,10 @@ std::atomic<uint64_t> g_nextIdentity{1};
 PVOID g_vectoredHandler = nullptr;
 
 bool SetAliasPageProtection(uintptr_t base, size_t firstPage, size_t lastPage,
-                            DWORD protection) noexcept
+                            bool writable) noexcept
 {
     const SIZE_T span = SIZE_T(lastPage - firstPage + 1u) * kPageBytes;
+    const DWORD protection = writable ? PAGE_READWRITE : PAGE_READONLY;
     bool ok = true;
     for (uint32_t view : kGuestMemoryPhysicalViews)
     {
@@ -85,6 +99,25 @@ bool SetAliasPageProtection(uintptr_t base, size_t firstPage, size_t lastPage,
         void* host = reinterpret_cast<void*>(
             base + view + (uintptr_t(firstPage) << kPageShift));
         ok = VirtualProtect(host, span, protection, &oldProtection) != FALSE && ok;
+    }
+    return ok;
+}
+#elif defined(MOJORECOMP_SNAPSHOT_WRITE_TRACKING)
+bool g_faultHandlerInstalled = false;
+struct sigaction g_previousSegv{};
+
+// Async-signal-safe: only mprotect and lock-free atomics.
+bool SetAliasPageProtection(uintptr_t base, size_t firstPage, size_t lastPage,
+                            bool writable) noexcept
+{
+    const size_t span = size_t(lastPage - firstPage + 1u) * kPageBytes;
+    const int protection = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
+    bool ok = true;
+    for (uint32_t view : kGuestMemoryPhysicalViews)
+    {
+        void* host = reinterpret_cast<void*>(
+            base + view + (uintptr_t(firstPage) << kPageShift));
+        ok = ::mprotect(host, span, protection) == 0 && ok;
     }
     return ok;
 }
@@ -144,7 +177,7 @@ LONG CALLBACK SnapshotWriteFaultHandler(EXCEPTION_POINTERS* exceptionInfo)
 
     g_pageState[page].store(3, std::memory_order_release);
     g_pageGeneration[page].fetch_add(1, std::memory_order_acq_rel);
-    if (!SetAliasPageProtection(base, page, page, PAGE_READWRITE))
+    if (!SetAliasPageProtection(base, page, page, true))
         return EXCEPTION_CONTINUE_SEARCH;
     g_pageState[page].store(0, std::memory_order_release);
     return EXCEPTION_CONTINUE_EXECUTION;
@@ -170,6 +203,90 @@ bool EnsureTrackingBase(const uint8_t* guestBase)
     return true;
 }
 
+#elif defined(MOJORECOMP_SNAPSHOT_WRITE_TRACKING)
+void ChainPreviousSegv(int signal, siginfo_t* info, void* context)
+{
+    if (g_previousSegv.sa_flags & SA_SIGINFO)
+    {
+        if (g_previousSegv.sa_sigaction)
+        {
+            g_previousSegv.sa_sigaction(signal, info, context);
+            return;
+        }
+    }
+    else if (g_previousSegv.sa_handler != SIG_DFL && g_previousSegv.sa_handler != SIG_IGN)
+    {
+        g_previousSegv.sa_handler(signal);
+        return;
+    }
+    // Not ours and nobody else handles it: restore the default action and let
+    // the faulting instruction re-execute so the process crashes normally.
+    ::signal(SIGSEGV, SIG_DFL);
+}
+
+void SnapshotWriteFaultHandler(int signal, siginfo_t* info, void* rawContext)
+{
+    const auto* context = static_cast<const ucontext_t*>(rawContext);
+    const bool writeFault = context && (context->uc_mcontext.gregs[REG_ERR] & 0x2) != 0;
+    const uintptr_t base = g_guestBase.load(std::memory_order_acquire);
+    const uintptr_t fault = info ? reinterpret_cast<uintptr_t>(info->si_addr) : 0;
+    size_t page = kPageCount;
+    if (base && writeFault)
+    {
+        for (uint32_t view : kGuestMemoryPhysicalViews)
+        {
+            const uintptr_t trackedBegin = base + view;
+            const uintptr_t trackedEnd = trackedBegin + kTrackedGuestBytes;
+            if (fault >= trackedBegin && fault < trackedEnd)
+            {
+                page = size_t((fault - trackedBegin) >> kPageShift);
+                break;
+            }
+        }
+    }
+    if (page >= kPageCount || !g_pageTouched[page].load(std::memory_order_acquire))
+    {
+        ChainPreviousSegv(signal, info, rawContext);
+        return;
+    }
+
+    g_pageState[page].store(3, std::memory_order_release);
+    g_pageGeneration[page].fetch_add(1, std::memory_order_acq_rel);
+    if (!SetAliasPageProtection(base, page, page, true))
+    {
+        ChainPreviousSegv(signal, info, rawContext);
+        return;
+    }
+    g_pageState[page].store(0, std::memory_order_release);
+    // Returning re-executes the faulting store, which now succeeds.
+}
+
+bool EnsureTrackingBase(const uint8_t* guestBase)
+{
+    if (!guestBase)
+        return false;
+    const uintptr_t wanted = reinterpret_cast<uintptr_t>(guestBase);
+    const uintptr_t current = g_guestBase.load(std::memory_order_acquire);
+    if (current == wanted && g_faultHandlerInstalled)
+        return true;
+    if (current && current != wanted)
+        return false;
+    if (!g_faultHandlerInstalled)
+    {
+        struct sigaction action{};
+        action.sa_sigaction = SnapshotWriteFaultHandler;
+        action.sa_flags = SA_SIGINFO | SA_RESTART | SA_NODEFER;
+        sigemptyset(&action.sa_mask);
+        if (::sigaction(SIGSEGV, &action, &g_previousSegv) != 0)
+            return false;
+        g_faultHandlerInstalled = true;
+    }
+    g_guestBase.store(wanted, std::memory_order_release);
+    return true;
+}
+#endif
+
+#if defined(MOJORECOMP_SNAPSHOT_WRITE_TRACKING)
 bool ProtectTrackedPages(const uint8_t* guestBase, size_t firstPage, size_t lastPage)
 {
     const uintptr_t base = reinterpret_cast<uintptr_t>(guestBase);
@@ -206,9 +323,9 @@ bool ProtectTrackedPages(const uint8_t* guestBase, size_t firstPage, size_t last
             g_pageTouched[runEnd].store(1, std::memory_order_release);
         }
 
-        if (!SetAliasPageProtection(base, runBegin, runEnd, PAGE_READONLY))
+        if (!SetAliasPageProtection(base, runBegin, runEnd, false))
         {
-            SetAliasPageProtection(base, runBegin, runEnd, PAGE_READWRITE);
+            SetAliasPageProtection(base, runBegin, runEnd, true);
             for (size_t i = runBegin; i <= runEnd; ++i)
                 g_pageState[i].store(0, std::memory_order_release);
             return false;
@@ -294,7 +411,7 @@ bool GuestMemorySnapshot::Capture(const uint8_t* guestBase, uint32_t address, ui
     uint64_t identity = 0;
     if (TrackedRange(address, bytes))
     {
-#if defined(_WIN32)
+#if defined(MOJORECOMP_SNAPSHOT_WRITE_TRACKING)
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         if (!EnsureTrackingBase(guestBase))
             return false;
@@ -520,7 +637,7 @@ uint64_t GuestSnapshotMissingReadCount() noexcept
 void GuestSnapshotCacheShutdown()
 {
     std::lock_guard<std::mutex> lock(g_cacheMutex);
-#if defined(_WIN32)
+#if defined(MOJORECOMP_SNAPSHOT_WRITE_TRACKING)
     const uintptr_t base = g_guestBase.load(std::memory_order_acquire);
     if (base)
     {
@@ -537,7 +654,7 @@ void GuestSnapshotCacheShutdown()
                    g_pageTouched[page + 1u].load(std::memory_order_acquire))
                 ++page;
             const size_t runEnd = page;
-            SetAliasPageProtection(base, runBegin, runEnd, PAGE_READWRITE);
+            SetAliasPageProtection(base, runBegin, runEnd, true);
             for (size_t i = runBegin; i <= runEnd; ++i)
             {
                 g_pageState[i].store(0, std::memory_order_relaxed);
@@ -547,11 +664,13 @@ void GuestSnapshotCacheShutdown()
             ++page;
         }
     }
+#if defined(_WIN32)
     if (g_vectoredHandler)
     {
         RemoveVectoredExceptionHandler(g_vectoredHandler);
         g_vectoredHandler = nullptr;
     }
+#endif
 #endif
     g_guestBase.store(0, std::memory_order_release);
     g_rangeCache.clear();

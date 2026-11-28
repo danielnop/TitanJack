@@ -54,6 +54,12 @@ constexpr float kSubtitleFingerprintRmsThreshold = 0.050f;
 constexpr float kSubtitleCorrelationThreshold = 0.60f;
 std::array<std::atomic<bool>, kContextCount> g_subtitleActive{};
 
+bool SubtitleDiagnosticsEnabled()
+{
+    static const bool enabled = std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS") != nullptr;
+    return enabled;
+}
+
 uint32_t LoadGuestWord(uint32_t guest, uint32_t word)
 {
     const auto* p = reinterpret_cast<const uint32_t*>(g_guestMemory.Translate(guest));
@@ -488,7 +494,7 @@ void CaptureSubtitleFingerprint(DecoderState& state, const ContextView& c,
         {
             state.subtitleFingerprintCapturing = true;
             state.subtitleFingerprintAssetStart = frameStart + captureStartSample;
-            if (std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS"))
+            if (SubtitleDiagnosticsEnabled())
             {
                 KLOG("Subtitle fingerprint start: asset='%s' ctx=%u sample=%llu ms=%llu rms=%.5f\n",
                      state.subtitleAsset.c_str(), contextId,
@@ -515,7 +521,7 @@ void CaptureSubtitleFingerprint(DecoderState& state, const ContextView& c,
         {
             state.subtitleFingerprintReady = state.subtitleFingerprintEnergy > 1e-6;
             if (state.subtitleFingerprintReady &&
-                std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS"))
+                SubtitleDiagnosticsEnabled())
             {
                 KLOG("Subtitle fingerprint ready: asset='%s' ctx=%u start_ms=%llu samples=%u\n",
                      state.subtitleAsset.c_str(), contextId,
@@ -1016,7 +1022,7 @@ bool DecodeOneFrame(DecoderState& state, ContextView& c, uint32_t contextId)
                                 cueEndMs * uint64_t(state.sampleRate) / 1000ull;
                         }
                         g_subtitleActive[contextId].store(true, std::memory_order_release);
-                        if (std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS"))
+                        if (SubtitleDiagnosticsEnabled())
                         {
                             KLOG("Subtitle source armed: asset='%s' ctx=%u stream=%u cue=%llu-%llu ms\n",
                                  state.subtitleAsset.c_str(), contextId, state.streamIndex,
@@ -1027,7 +1033,7 @@ bool DecodeOneFrame(DecoderState& state, ContextView& c, uint32_t contextId)
                 }
             }
         }
-        else if (std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS") &&
+        else if (SubtitleDiagnosticsEnabled() &&
                  contextId < 3 && physicalInput)
         {
             static std::atomic<uint32_t> subtitleSourceMissReports{0};
@@ -1229,7 +1235,7 @@ void XmaDecoderObserveRenderCenter(const float* samples, uint32_t sampleCount,
             if (correlation > state.subtitleBestCorrelation)
             {
                 state.subtitleBestCorrelation = correlation;
-                if (std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS") &&
+                if (SubtitleDiagnosticsEnabled() &&
                     (correlation >= 0.20f || correlation + 0.05f >= kSubtitleCorrelationThreshold))
                 {
                     KLOG("Subtitle PCM correlation: asset='%s' ctx=%u corr=%.4f mix_ms=%llu\n",
@@ -1246,7 +1252,7 @@ void XmaDecoderObserveRenderCenter(const float* samples, uint32_t sampleCount,
                 state.subtitleMixAssetZeroSample = matchedMixStart -
                     int64_t(state.subtitleFingerprintAssetStart);
                 state.subtitleSyncLocked = true;
-                if (std::getenv("MOJORECOMP_SUBTITLE_DIAGNOSTICS"))
+                if (SubtitleDiagnosticsEnabled())
                 {
                     KLOG("Subtitle PCM sync lock: asset='%s' ctx=%u corr=%.4f "
                          "fingerprint_ms=%llu mix_ms=%llu zero_delay_ms=%lld\n",

@@ -32,6 +32,7 @@
 #include "host/crash_reporter.h"
 #include "host/frame_rate_policy.h"
 #include "host/window.h"
+#include "host/sample_profiler.h"
 #include "kernel/heap.h"
 #include "kernel/guestcall.h"
 #include "kernel/memory.h"
@@ -738,6 +739,7 @@ int main(int argc, char** argv) {
         return RunFiberProbe();
     if (argc == 2 && std::strcmp(argv[1], "--event-test") == 0)
         return RunEventProbe();
+    SampleProfiler_StartFromEnvironment();
     StartupOptions options{};
     std::string startupError;
     if (!ParseStartupOptions(argc, argv, options, startupError)) {
