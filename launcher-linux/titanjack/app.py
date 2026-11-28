@@ -450,6 +450,22 @@ class GamePage(Gtk.Box):
         rebuild.connect("clicked", lambda _b: self._start_build())
         self.runtime_row.add_suffix(rebuild)
         runtime.add(self.runtime_row)
+        native = Adw.SwitchRow(
+            title=_("Optimize for this CPU (experimental)"),
+            subtitle=_("Compiles with every instruction your processor supports (AVX2, FMA...). "
+                       "The gain is usually small and the runtime will not run on other PCs. "
+                       "Rebuild to apply."),
+            active=st.native_cpu)
+
+        def toggle_native(row, _param):
+            st.native_cpu = row.get_active()
+            self.window.state.save()
+            self.refresh()
+            if backend.runtime_native_cpu() not in (None, st.native_cpu):
+                self.window.toast(_("Rebuild the runtime to apply this change"))
+
+        native.connect("notify::active", toggle_native)
+        runtime.add(native)
         self.toolchain_row = Adw.ActionRow(title=_("Recompilation toolchain"))
         runtime.add(self.toolchain_row)
         page.add(runtime)
@@ -505,7 +521,12 @@ class GamePage(Gtk.Box):
         self.stat_values["status"].set_label(_("Compiled") if runtime.is_file() else _("Not built"))
         self.location_row.set_subtitle(str(root) if root else _("Not installed"))
         if hasattr(self, "runtime_row"):
-            self.runtime_row.set_subtitle(str(runtime) if runtime.is_file() else _("Not built yet"))
+            if runtime.is_file():
+                mode = backend.runtime_native_cpu()
+                self.runtime_row.set_subtitle(
+                    _("Optimized for this CPU") if mode else _("Generic x86-64 build"))
+            else:
+                self.runtime_row.set_subtitle(_("Not built yet"))
             self.toolchain_row.set_subtitle(_("Ready") if backend.toolchain_ready()
                                             else _("Will be prepared on first build"))
         self.window.update_sidebar(self.game.id)
@@ -656,7 +677,7 @@ class GamePage(Gtk.Box):
             return
         self.stack.set_visible_child_name("overview")
         self._run_job(_("Building native runtime"),
-                      lambda job: backend.build_runtime(job, root),
+                      lambda job: backend.build_runtime(job, root, self.state.native_cpu),
                       lambda _r: self.window.toast(_("Runtime built")))
 
     def _on_verify(self) -> None:

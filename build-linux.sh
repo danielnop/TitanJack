@@ -42,7 +42,14 @@ LINKER_ARGS=()
 if command -v ld.lld >/dev/null 2>&1; then
     LINKER_ARGS=(-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld)
 fi
-cmake -S "$ROOT/runtime" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+# MOJORECOMP_NATIVE_CPU=1 targets this machine's CPU (-march=native). Opt-in:
+# measured on an Intel i3-10110U it gave no significant gain (the renderer's
+# texture/vertex uploads dominate), and the binary then only runs on CPUs with
+# the same instruction sets.
+NATIVE_CPU=OFF
+[[ "${MOJORECOMP_NATIVE_CPU:-0}" == "1" ]] && NATIVE_CPU=ON
+
+cmake -S "$ROOT/runtime" -B "$BUILD" -DMOJORECOMP_NATIVE_CPU=$NATIVE_CPU -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "${LINKER_ARGS[@]}"
 cmake --build "$BUILD" --target MojoRecompBootProbe MojoRecompSmoke --parallel "$JOBS"
 "$BUILD/MojoRecompSmoke"

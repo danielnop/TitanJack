@@ -119,6 +119,7 @@ class GameState:
     extra_env: str = ""
     extra_args: str = ""
     localization_pack: str = ""
+    native_cpu: bool = False
 
 
 @dataclass
@@ -414,7 +415,19 @@ def install_from_iso(job: Job, game: GameInfo, iso: Path, destination: Path) -> 
     job.on_progress(1.0, _("Installed"))
 
 
-def build_runtime(job: Job, game_root: Path) -> None:
+def runtime_native_cpu() -> bool | None:
+    """Whether the current runtime build targets this CPU (None if not built)."""
+    cache = REPO_ROOT / "runtime" / "build-linux" / "CMakeCache.txt"
+    try:
+        for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MOJORECOMP_NATIVE_CPU:"):
+                return line.split("=", 1)[1].strip().upper() in ("ON", "1", "TRUE", "YES")
+    except OSError:
+        return None
+    return False
+
+
+def build_runtime(job: Job, game_root: Path, native_cpu: bool = False) -> None:
     if not toolchain_ready():
         job.on_progress(0.05, _("Preparing build toolchain"))
         job.run_command(["bash", str(REPO_ROOT / "setup-linux.sh")], cwd=REPO_ROOT)
@@ -433,6 +446,7 @@ def build_runtime(job: Job, game_root: Path) -> None:
             if pct:
                 job.on_progress(0.4, _("Translating PowerPC code ({pct}%)").format(pct=f"{float(pct.group(1)):.0f}"))
 
+    os.environ["MOJORECOMP_NATIVE_CPU"] = "1" if native_cpu else "0"
     job.run_command(["bash", str(REPO_ROOT / "build-linux.sh"), str(game_root)],
                     cwd=REPO_ROOT, line_hook=hook)
     job.on_progress(1.0, _("Runtime ready"))

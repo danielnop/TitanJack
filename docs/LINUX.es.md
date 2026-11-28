@@ -139,7 +139,7 @@ La ISO solo se lee, nunca se modifica. Una vez instalado puedes borrarla o guard
 | **Resumen** | Jugar, tiempo jugado, última sesión, verificar archivos, abrir carpetas, ver el log |
 | **Ajustes** | Modo de pantalla, relación de aspecto, resolución interna, VSync, suavizado, filtrado de texturas, FPS |
 | **Idiomas** | Idioma del launcher (English, Español, Português) e idioma del juego (inglés, alemán, francés, español, italiano, neerlandés; portugués de Brasil con el MojoRecomp Localization Pack) |
-| **Opciones** | GameMode, MangoHud, argumentos extra, variables de entorno, recompilar el runtime |
+| **Opciones** | GameMode, MangoHud, argumentos extra, variables de entorno, recompilar el runtime, compilación opcional "Optimizar para esta CPU" (experimental) |
 
 Controles: funcionan mandos de Xbox, PlayStation y genéricos sin configurar nada. Los
 controles de teclado están en el [README](../README.md#controls).

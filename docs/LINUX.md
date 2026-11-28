@@ -143,7 +143,7 @@ If your backup is compressed:
 | **Overview** | Play, time played, last session, verify files, open game/saves folders, view the log |
 | **Settings** | Display mode, aspect ratio, internal resolution, VSync, anti-aliasing, texture filtering, frame rate |
 | **Languages** | Launcher language (English, Español, Português) and game language (English, Deutsch, Français, Español, Italiano, Nederlands; Brazilian Portuguese with the MojoRecomp Localization Pack) |
-| **Launch Options** | GameMode, MangoHud, extra arguments, environment variables, rebuild the runtime |
+| **Launch Options** | GameMode, MangoHud, extra arguments, environment variables, rebuild the runtime, optional "Optimize for this CPU" build (experimental) |
 
 Controls: an Xbox, PlayStation or generic controller works out of the box. Keyboard
 bindings are listed in the main [README](../README.md#controls).

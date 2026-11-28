@@ -86,6 +86,15 @@ if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
         "$<$<CONFIG:MinSizeRel>:/DNDEBUG>")
 endif()
 
+# The Linux runtime is compiled on the player's own machine, so it can target
+# that exact CPU (AVX2, FMA, BMI2...). The resulting binary may not start on a
+# different, older CPU; rebuild with this OFF to share binaries between PCs.
+option(MOJORECOMP_NATIVE_CPU "Optimize for the CPU of the build machine (-march=native)" OFF)
+if(MOJORECOMP_NATIVE_CPU AND NOT MSVC AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    add_compile_options(-march=native -mtune=native)
+    message(STATUS "MojoRecomp: optimizing for the build machine's CPU (-march=native)")
+endif()
+
 set(MOJORECOMP_LTO OFF)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     set(MOJORECOMP_LTO ON)

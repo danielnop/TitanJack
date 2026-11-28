@@ -255,6 +255,12 @@ _ES = {
     "Applications menu entry updated": "Entrada del menú de aplicaciones actualizada",
     "Desktop": "Escritorio",
     "Show in applications menu": "Mostrar en el menú de aplicaciones",
+    "Optimize for this CPU (experimental)": "Optimizar para esta CPU (experimental)",
+    "Compiles with every instruction your processor supports (AVX2, FMA...). The gain is usually small and the runtime will not run on other PCs. Rebuild to apply.":
+        "Compila con todas las instrucciones que admite tu procesador (AVX2, FMA...). La mejora suele ser pequeña y el runtime no funcionará en otros PC. Recompila para aplicarlo.",
+    "Rebuild the runtime to apply this change": "Recompila el runtime para aplicar el cambio",
+    "Optimized for this CPU": "Optimizado para esta CPU",
+    "Generic x86-64 build": "Compilación genérica x86-64",
 }
 
 _PT = {
@@ -445,6 +451,12 @@ _PT = {
     "Applications menu entry updated": "Atalho do menu de aplicativos atualizado",
     "Desktop": "Área de trabalho",
     "Show in applications menu": "Mostrar no menu de aplicativos",
+    "Optimize for this CPU (experimental)": "Otimizar para esta CPU (experimental)",
+    "Compiles with every instruction your processor supports (AVX2, FMA...). The gain is usually small and the runtime will not run on other PCs. Rebuild to apply.":
+        "Compila com todas as instruções que o seu processador suporta (AVX2, FMA...). O ganho costuma ser pequeno e o runtime não funcionará em outros PCs. Recompile para aplicar.",
+    "Rebuild the runtime to apply this change": "Recompile o runtime para aplicar a mudança",
+    "Optimized for this CPU": "Otimizado para esta CPU",
+    "Generic x86-64 build": "Compilação genérica x86-64",
 }
 _ES["Game settings"] = "Ajustes del juego"
 
